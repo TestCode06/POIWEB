@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>24127055 - Lab04</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <style>
+        #map { height: 500px; }
+    </style>
+</head>
+<body class="bg-slate-50 flex items-center justify-center min-h-screen">
+    <div class="w-full max-w-3xl p-8 bg-white rounded-2xl shadow-xl space-y-4">
+        
+        <h1 class="text-3xl font-bold text-slate-900">
+            Tìm Point of Interest (POI)
+        </h1>
+        <p class="text-slate-600">
+            Nhập một địa điểm ở Việt Nam để tìm 5 POI du lịch xung quanh.
+        </p>
+
+        <div class="flex space-x-2">
+            <input 
+                type="text" 
+                id="locationInput" 
+                placeholder="Ví dụ: Hồ Gươm, Hà Nội"
+                class="flex-grow p-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+            <button 
+                id="searchButton"
+                class="bg-blue-600 text-white px-6 py-3 rounded-lg font-semibold hover:bg-blue-700 transition"
+            >
+                Tìm
+            </button>
+        </div>
+        
+        <div id="map" class="w-full rounded-lg border"></div>
+    </div>
+
+    <script>
+        const map = L.map('map').setView([16.047199, 108.206230], 6);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        }).addTo(map);
+
+        const poiLayer = L.layerGroup().addTo(map);
+        const locationInput = document.getElementById('locationInput');
+        const searchButton = document.getElementById('searchButton');
+
+        // 2. Thêm sự kiện
+        searchButton.addEventListener('click', searchLocation);
+        locationInput.addEventListener('keypress', function(event) {
+            if (event.key === 'Enter') {
+                event.preventDefault(); 
+                searchLocation();
+            }
+        });
+
+        async function searchLocation() {
+            const query = locationInput.value;
+            if (!query || searchButton.disabled) return;
+
+            searchButton.disabled = true;
+            searchButton.innerText = "Đang tìm...";
+            poiLayer.clearLayers(); 
+
+            try {
+                const nominatimUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=jsonv2&limit=1&countrycodes=vn`;
+                
+                const geoResponse = await fetch(nominatimUrl);
+                const geoData = await geoResponse.json();
+
+                if (!geoData || geoData.length === 0) {
+                    throw new Error("Không tìm thấy địa điểm.");
+                }
+
+                const lat = geoData[0].lat;
+                const lon = geoData[0].lon;
+
+                map.flyTo([lat, lon], 13); // Zoom 13
+
+                const overpassUrl = "https://overpass-api.de/api/interpreter";
+
+                const overpassQuery_NoHotels = `
+                    [out:json][timeout:25];
+                    (
+                      nwr(around:20000,${lat},${lon}) 
+                         ["tourism"]
+                         ["tourism" != "hotel"]
+                         ["tourism" != "guest_house"]
+                         ["tourism" != "motel"]
+                         ["tourism" != "apartment"]
+                         ["tourism" != "hostel"]
+                         ["name"]; 
+                    );
+                    out center 5;
+                `;
+
+                let poiResponse = await fetch(overpassUrl, {
+                    method: "POST",
+                    body: overpassQuery_NoHotels
+                });
+                
+                let poiData = await poiResponse.json();
+                let pois = poiData.elements;
+
+                if (pois.length === 0) {
+                    const overpassQuery_WithHotels = `
+                        [out:json][timeout:25];
+                        (
+                          nwr(around:20000,${lat},${lon}) 
+                             ["tourism"]
+                             ["name"]; 
+                        );
+                        out center 5;
+                    `;
+                    
+                    poiResponse = await fetch(overpassUrl, {
+                        method: "POST",
+                        body: overpassQuery_WithHotels
+                    });
+                    poiData = await poiResponse.json();
+                    pois = poiData.elements;
+                }
+
+                if (pois.length === 0) {
+                    alert("Tìm thấy địa điểm, nhưng không có POI du lịch nào có tên trong bán kính 20km.");
+                    return;
+                }
+
+                pois.forEach(poi => {
+                    const poiLat = poi.lat || (poi.center ? poi.center.lat : 0);
+                    const poiLon = poi.lon || (poi.center ? poi.center.lon : 0);
+                    const poiName = poi.tags.name; 
+                    
+                    if(poiLat === 0) return; 
+
+                    const displayName = poiName.charAt(0).toUpperCase() + poiName.slice(1);
+
+                    L.marker([poiLat, poiLon])
+                     .addTo(poiLayer)
+                     .bindPopup(`<strong>${displayName}</strong>`);
+                });
+
+            } catch (error) {
+                console.error(error);
+                alert(error.message);
+            } finally {
+                searchButton.disabled = false;
+                searchButton.innerText = "Tìm";
+            }
+        }
+    </script>
+</body>
+</html>
